@@ -1,0 +1,6 @@
+{
+  "name": "Shadow Strike",
+  "description": "Cinematic 3D third-person tactical shooter built with Three.js for mobile touch and desktop browsers, featuring AI combat modes, custom loadouts, and PBR arenas.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
