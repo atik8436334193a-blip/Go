@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   DEFAULT_LOADOUT,
+  DEFAULT_PROFILE,
   EVENTS,
   isBattleRoyaleMode,
+  isWeaponUnlocked,
   loadSavedLoadout,
   loadSavedProfile,
   loadSavedSettings,
@@ -13,6 +15,7 @@ import {
   saveProfile,
   saveSettings,
   STORE_ITEMS,
+  WEAPON_STORE_ITEMS,
   WEAPONS,
 } from './game/catalog';
 import { ShadowStrikeEngine } from './game/engine';
@@ -32,6 +35,7 @@ import { MainMenu } from './components/MainMenu';
 import { MatchmakingOverlay } from './components/LobbyModals';
 import { GameHud } from './components/GameHud';
 import { PauseModal } from './components/PauseModal';
+import { HudCustomizer } from './components/HudCustomizer';
 import { MatchEndModal } from './components/MatchEndModal';
 
 function createInitialHud(loadout: LoadoutConfig): HudSnapshot {
@@ -103,6 +107,22 @@ function createInitialHud(loadout: LoadoutConfig): HudSnapshot {
     chuteDeployed: false,
     planeCameraInterior: false,
     aliveTotal: 30,
+    medkits: 2,
+    healing: false,
+    healProgress: 0,
+    autoRun: false,
+    zoneActive: false,
+    zonePhase: 1,
+    zoneRadius: 155,
+    zoneCenterX: 0,
+    zoneCenterZ: 0,
+    zoneNextRadius: 92,
+    zoneNextCenterX: 0,
+    zoneNextCenterZ: 0,
+    zoneTimer: 42,
+    zoneShrinking: false,
+    outsideZone: false,
+    pingMarker: null,
   };
 }
 
@@ -115,6 +135,7 @@ export default function App() {
   const [screen, setScreen] = useState<GameScreen>('loading');
   const [loadProgress, setLoadProgress] = useState(12);
   const [menuPanel, setMenuPanel] = useState<MenuPanel>('home');
+  const [showHudCustomizer, setShowHudCustomizer] = useState(false);
   const [selectedMode, setSelectedMode] = useState<GameMode>('br');
   const [selectedMap, setSelectedMap] = useState<MapId>('city');
   const [loadout, setLoadout] = useState<LoadoutConfig>(() => loadSavedLoadout());
@@ -319,25 +340,29 @@ export default function App() {
     (itemId: string) => {
       const item = STORE_ITEMS.find((s) => s.id === itemId);
       if (!item) return;
+      if (profile.ownedItems.includes(itemId) || profile.credits < item.priceCredits) {
+        return;
+      }
       updateProfileState((prev) => {
         if (prev.ownedItems.includes(itemId) || prev.credits < item.priceCredits) {
           return prev;
         }
-        const next: PlayerProfile = {
+        return {
           ...prev,
           credits: prev.credits - item.priceCredits,
           ownedItems: [...prev.ownedItems, itemId],
           equippedSkinId: item.category === 'skin' ? itemId : prev.equippedSkinId,
         };
-        return next;
       });
       if (item.characterId) {
         handleUpdateLoadout({ ...loadout, character: item.characterId });
+      } else if (item.category === 'skin') {
+        handleUpdateLoadout({ ...loadout, weaponSkinId: itemId });
       } else {
         engineRef.current?.playUiSound();
       }
     },
-    [loadout, handleUpdateLoadout, updateProfileState]
+    [profile.ownedItems, profile.credits, loadout, handleUpdateLoadout, updateProfileState]
   );
 
   const handleEquipItem = useCallback(
@@ -362,6 +387,62 @@ export default function App() {
       handleUpdateLoadout({ ...loadout, weaponSkinId: skinId });
     },
     [loadout, handleUpdateLoadout, updateProfileState]
+  );
+
+  const handleBuyWeapon = useCallback(
+    (weaponItemId: string) => {
+      const w = WEAPON_STORE_ITEMS.find((x) => x.id === weaponItemId);
+      if (!w || w.unlockType !== 'credits') return;
+      const alreadyOwned = (profile.ownedWeapons || DEFAULT_PROFILE.ownedWeapons || []).includes(
+        weaponItemId
+      );
+      if (alreadyOwned || profile.credits < w.priceCredits) return;
+
+      updateProfileState((prev) => {
+        const owned = prev.ownedWeapons || DEFAULT_PROFILE.ownedWeapons || [];
+        if (owned.includes(weaponItemId) || prev.credits < w.priceCredits) {
+          return prev;
+        }
+        return {
+          ...prev,
+          credits: prev.credits - w.priceCredits,
+          ownedWeapons: [...owned, weaponItemId],
+          equippedPrimaryId:
+            w.slot === 'primary' ? weaponItemId : prev.equippedPrimaryId,
+          equippedSecondaryId:
+            w.slot === 'secondary' ? weaponItemId : prev.equippedSecondaryId,
+        };
+      });
+
+      const nextLoadout =
+        w.slot === 'primary'
+          ? { ...loadout, primary: w.baseWeaponId }
+          : { ...loadout, secondary: w.baseWeaponId };
+      handleUpdateLoadout(nextLoadout);
+      engineRef.current?.playUiSound();
+    },
+    [profile.ownedWeapons, profile.credits, loadout, handleUpdateLoadout, updateProfileState]
+  );
+
+  const handleEquipWeapon = useCallback(
+    (weaponItemId: string) => {
+      const w = WEAPON_STORE_ITEMS.find((x) => x.id === weaponItemId);
+      if (!w || !isWeaponUnlocked(w, profile)) return;
+      updateProfileState((prev) => ({
+        ...prev,
+        equippedPrimaryId:
+          w.slot === 'primary' ? weaponItemId : prev.equippedPrimaryId,
+        equippedSecondaryId:
+          w.slot === 'secondary' ? weaponItemId : prev.equippedSecondaryId,
+      }));
+      const nextLoadout =
+        w.slot === 'primary'
+          ? { ...loadout, primary: w.baseWeaponId }
+          : { ...loadout, secondary: w.baseWeaponId };
+      handleUpdateLoadout(nextLoadout);
+      engineRef.current?.playUiSound();
+    },
+    [profile, loadout, handleUpdateLoadout, updateProfileState]
   );
 
   const handleClaimMission = useCallback(
@@ -508,11 +589,14 @@ export default function App() {
           onPlay={handleStartMatch}
           onBuyItem={handleBuyItem}
           onEquipItem={handleEquipItem}
+          onBuyWeapon={handleBuyWeapon}
+          onEquipWeapon={handleEquipWeapon}
           onEquipSkin={handleEquipSkin}
           onClaimMission={handleClaimMission}
           onClaimEvent={handleClaimEvent}
           onToggleFavoriteBot={handleToggleFavoriteBot}
           onUpdateCallsign={handleUpdateCallsign}
+          onOpenHudCustomizer={() => setShowHudCustomizer(true)}
         />
       )}
 
@@ -555,6 +639,9 @@ export default function App() {
           onDeployChute={() => engineRef.current?.deployParachute()}
           onTogglePlaneCam={() => engineRef.current?.togglePlaneCamera()}
           onSkipAirdrop={() => engineRef.current?.skipAirdropToGround()}
+          onHeal={() => engineRef.current?.startHeal()}
+          onToggleAutoRun={() => engineRef.current?.toggleAutoRun()}
+          onPing={() => engineRef.current?.placePing()}
         />
       )}
 
@@ -565,6 +652,18 @@ export default function App() {
           onRestart={handleStartMatch}
           onMenu={handleReturnToMenu}
           onUpdateSettings={handleUpdateSettings}
+          onOpenHudCustomizer={() => setShowHudCustomizer(true)}
+        />
+      )}
+
+      {showHudCustomizer && (
+        <HudCustomizer
+          initialLayout={settings.hudLayout}
+          onSave={(hudLayout) => {
+            handleUpdateSettings({ ...settings, hudLayout });
+            setShowHudCustomizer(false);
+          }}
+          onCancel={() => setShowHudCustomizer(false)}
         />
       )}
 

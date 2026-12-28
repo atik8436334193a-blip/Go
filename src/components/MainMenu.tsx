@@ -27,6 +27,7 @@ import {
   getRankTier,
   MAP_IDS,
   MAPS,
+  MISSIONS,
   MODE_IDS,
   MODES,
   PRIMARY_WEAPON_IDS,
@@ -68,11 +69,14 @@ interface MainMenuProps {
   onPlay: () => void;
   onBuyItem: (itemId: string) => void;
   onEquipItem: (itemId: string) => void;
+  onBuyWeapon: (weaponItemId: string) => void;
+  onEquipWeapon: (weaponItemId: string) => void;
   onEquipSkin: (skinId: string) => void;
   onClaimMission: (missionId: string) => void;
   onClaimEvent: (eventId: string) => void;
   onToggleFavoriteBot: (botId: string) => void;
   onUpdateCallsign: (callsign: string) => void;
+  onOpenHudCustomizer: () => void;
 }
 
 const STAT_LABELS: { key: keyof typeof WEAPONS.mk18.stats; label: string }[] = [
@@ -98,11 +102,14 @@ export const MainMenu: React.FC<MainMenuProps> = ({
   onPlay,
   onBuyItem,
   onEquipItem,
+  onBuyWeapon,
+  onEquipWeapon,
   onEquipSkin,
   onClaimMission,
   onClaimEvent,
   onToggleFavoriteBot,
   onUpdateCallsign,
+  onOpenHudCustomizer,
 }) => {
   const activeMode = MODES[selectedMode];
   const activeMap = MAPS[selectedMap];
@@ -128,9 +135,20 @@ export const MainMenu: React.FC<MainMenuProps> = ({
           ? 'expert'
           : 'advanced';
 
-  const claimableMissionsCount = profile.totalKills > 0 || profile.matchesPlayed > 0
-    ? 0
-    : 0;
+  const claimableMissionsCount = MISSIONS.filter((m) => {
+    if (profile.claimedMissions.includes(m.id)) return false;
+    const val =
+      m.metric === 'matches'
+        ? profile.matchesPlayed
+        : m.metric === 'kills'
+          ? profile.totalKills
+          : m.metric === 'headshots'
+            ? profile.totalHeadshots
+            : m.metric === 'damage'
+              ? profile.totalDamage
+              : profile.wins;
+    return val >= m.target;
+  }).length;
 
   return (
     <div className="fixed inset-0 z-20 pointer-events-none flex flex-col justify-between p-3 sm:p-5">
@@ -598,8 +616,11 @@ export const MainMenu: React.FC<MainMenuProps> = ({
               {panel === 'store' && (
                 <StorePanel
                   profile={profile}
+                  loadout={loadout}
                   onBuyItem={onBuyItem}
                   onEquipItem={onEquipItem}
+                  onBuyWeapon={onBuyWeapon}
+                  onEquipWeapon={onEquipWeapon}
                 />
               )}
 
@@ -925,6 +946,14 @@ export const MainMenu: React.FC<MainMenuProps> = ({
                       ))}
                     </div>
                   </div>
+
+                  <button
+                    onClick={onOpenHudCustomizer}
+                    className="w-full py-2.5 px-3 bg-amber-500/18 hover:bg-amber-500/30 border border-amber-400/70 text-amber-300 font-display font-bold text-xs uppercase tracking-[0.14em] flex items-center justify-center gap-2 ss-cut-sm cursor-pointer transition-colors"
+                  >
+                    <Sliders className="w-4 h-4" />
+                    Customize HUD Layout
+                  </button>
                 </div>
               )}
             </div>

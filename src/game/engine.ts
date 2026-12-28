@@ -382,6 +382,34 @@ export class ShadowStrikeEngine {
   private lastDragX = 0;
   private lastDragY = 0;
 
+  // Pause & pro shooter / BR state
+  private phaseBeforePause: 'menu' | 'waiting_island' | 'airdrop' | 'playing' = 'playing';
+  private medkits = 2;
+  private healTimer = 0;
+  private readonly healDuration = 2.0;
+  private autoRun = false;
+
+  // 3D Tactical World Ping beacon
+  private pingGroup: THREE.Group | null = null;
+  private pingPos: THREE.Vector3 | null = null;
+  private pingTimer = 0;
+
+  // Battle Royale shrinking Safe Zone / Blue Storm Ring
+  private zoneActive = false;
+  private zonePhase = 0;
+  private zoneRadius = 155;
+  private zoneStartRadius = 155;
+  private zoneNextRadius = 92;
+  private zoneCenter = new THREE.Vector2(0, 0);
+  private zoneStartCenter = new THREE.Vector2(0, 0);
+  private zoneNextCenter = new THREE.Vector2(0, 0);
+  private zoneTimer = 0;
+  private zoneShrinking = false;
+  private zoneDmgAccum = 0;
+  private zoneWallMesh: THREE.Mesh | null = null;
+  private zoneFloorRing: THREE.Mesh | null = null;
+  private zoneWarnPlayed = false;
+
   // Bound event listeners
   private onResizeBound: () => void;
   private onKeyDownBound: (e: KeyboardEvent) => void;
@@ -886,6 +914,13 @@ export class ShadowStrikeEngine {
     this.recoilKickYaw = 0;
     this.shakeAmp = 0;
     this.stamina = 100;
+    this.medkits = 2;
+    this.healTimer = 0;
+    this.autoRun = false;
+    this.pingTimer = 0;
+    this.pingPos = null;
+    if (this.pingGroup) this.pingGroup.visible = false;
+    this.initSafeZone(mode);
     this.statusBanner = modeSpec.name;
     this.statusBannerTimer = 2.6;
 
@@ -1092,9 +1127,18 @@ export class ShadowStrikeEngine {
       new THREE.Vector3(-12, 0, -14),
       new THREE.Vector3(12, 0, 14),
     ];
-    for (let i = 0; i < 4; i++) {
+    const half = this.arena?.halfSize || 42;
+    const totalPickups = isBattleRoyaleMode(this.currentMode) ? 16 : 6;
+    for (let i = 0; i < totalPickups; i++) {
       const kind: 'medkit' | 'ammo' = i % 2 === 0 ? 'medkit' : 'ammo';
-      const base = (pts[i % pts.length] || fallback[i]).clone();
+      let base: THREE.Vector3;
+      if (i < 6) {
+        base = (pts[i % Math.max(1, pts.length)] || fallback[i % fallback.length]).clone();
+      } else {
+        const ang = ((i - 6) / Math.max(1, totalPickups - 6)) * Math.PI * 2 + 0.35;
+        const rad = Math.min(half * 0.78, 34 + (i % 3) * 32);
+        base = new THREE.Vector3(Math.cos(ang) * rad, 0, Math.sin(ang) * rad);
+      }
       base.y = 0;
       const mesh = buildPickupModel(kind);
       mesh.position.copy(base);
@@ -1107,6 +1151,23 @@ export class ShadowStrikeEngine {
         respawnTimer: 0,
       });
     }
+  }
+
+  private spawnLootDrop(pos: THREE.Vector3): void {
+    const dropPos = pos.clone();
+    dropPos.y = 0;
+    const kind: 'medkit' | 'ammo' = Math.random() > 0.4 ? 'medkit' : 'ammo';
+    const mesh = buildPickupModel(kind);
+    mesh.position.copy(dropPos);
+    mesh.scale.setScalar(1.18);
+    this.scene.add(mesh);
+    this.pickups.push({
+      kind,
+      mesh,
+      pos: dropPos,
+      active: true,
+      respawnTimer: 9999,
+    });
   }
 
   private spawnTargetWave(): void {
@@ -1183,6 +1244,24 @@ export class ShadowStrikeEngine {
     this.floatingDamages = [];
     this.shotBadgeState = null;
     this.medalState = null;
+    this.healTimer = 0;
+    this.autoRun = false;
+    this.pingTimer = 0;
+    this.pingPos = null;
+    if (this.pingGroup) {
+      this.scene.remove(this.pingGroup);
+      this.pingGroup = null;
+    }
+    this.zoneActive = false;
+    this.zoneShrinking = false;
+    if (this.zoneWallMesh) {
+      this.scene.remove(this.zoneWallMesh);
+      this.zoneWallMesh = null;
+    }
+    if (this.zoneFloorRing) {
+      this.scene.remove(this.zoneFloorRing);
+      this.zoneFloorRing = null;
+    }
   }
 
   public startWaitingIsland(mode: GameMode, mapId: MapId): void {
@@ -1461,11 +1540,82 @@ export class ShadowStrikeEngine {
 
   public setPaused(paused: boolean): void {
     if (this.phase === 'ended' || this.phase === 'menu') return;
-    this.phase = paused ? 'paused' : 'playing';
+    if (paused) {
+      this.phaseBeforePause =
+        this.phase === 'waiting_island' || this.phase === 'airdrop' ? this.phase : 'playing';
+      this.phase = 'paused';
+    } else {
+      this.phase = this.phaseBeforePause || 'playing';
+    }
     this.clearInputs();
     if (paused && document.pointerLockElement) {
       document.exitPointerLock?.();
     }
+  }
+
+  public startHeal(): void {
+    if (this.phase !== 'playing' || !this.player || !this.player.alive) return;
+    if (this.healTimer > 0) return;
+    if (this.medkits <= 0) {
+      this.statusBanner = 'No Medkits';
+      this.statusBannerTimer = 1.2;
+      return;
+    }
+    if (this.player.hp >= this.player.maxHp && this.player.armor >= this.player.maxArmor) {
+      return;
+    }
+    this.healTimer = this.healDuration;
+    this.player.reloading = false;
+    this.audio.playUiClick();
+  }
+
+  public toggleAutoRun(): void {
+    if (this.phase !== 'playing') return;
+    this.autoRun = !this.autoRun;
+    this.audio.playUiClick();
+  }
+
+  public placePing(): void {
+    if (this.phase !== 'playing' || !this.player || !this.arena) return;
+    this.camera.getWorldPosition(_v1);
+    this.camera.getWorldDirection(_dir);
+    this.raycaster.set(_v1, _dir);
+    this.raycaster.near = 1.2;
+    this.raycaster.far = 260;
+    const hits = this.raycaster.intersectObjects(this.arena.raycastMeshes, false);
+    const pt =
+      hits.length > 0
+        ? hits[0].point.clone()
+        : _v1.clone().addScaledVector(_dir, 60);
+    pt.y = Math.max(0, pt.y);
+    this.pingPos = pt;
+    this.pingTimer = 12;
+    if (!this.pingGroup) {
+      const g = new THREE.Group();
+      const beam = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.14, 0.22, 26, 8, 1, true),
+        new THREE.MeshBasicMaterial({
+          color: 0xf59e0b,
+          transparent: true,
+          opacity: 0.42,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+        })
+      );
+      beam.position.y = 13;
+      g.add(beam);
+      const diamond = new THREE.Mesh(
+        new THREE.OctahedronGeometry(0.55, 0),
+        new THREE.MeshBasicMaterial({ color: 0xfbbf24 })
+      );
+      diamond.position.y = 2.4;
+      g.add(diamond);
+      this.scene.add(g);
+      this.pingGroup = g;
+    }
+    this.pingGroup.position.set(pt.x, pt.y, pt.z);
+    this.pingGroup.visible = true;
+    this.audio.playPing();
   }
 
   public returnToMenu(): void {
@@ -1716,6 +1866,12 @@ export class ShadowStrikeEngine {
       }
     } else if (e.code === 'KeyG' && !e.repeat) {
       this.startGrenadeCharge();
+    } else if (e.code === 'KeyH') {
+      this.startHeal();
+    } else if (e.code === 'KeyX') {
+      this.toggleAutoRun();
+    } else if (e.code === 'KeyZ') {
+      this.placePing();
     }
   }
 
@@ -2065,6 +2221,18 @@ export class ShadowStrikeEngine {
     // Update supply pickups (medkits & ammo crates)
     this.updatePickups(dt);
 
+    // Update Battle Royale shrinking safe zone & world ping beacon
+    this.updateSafeZone(dt);
+    if (this.pingTimer > 0 && this.pingGroup) {
+      this.pingTimer -= dt;
+      this.pingGroup.children[1].rotation.y += dt * 3.2;
+      this.pingGroup.children[1].position.y = 2.4 + Math.sin(this.elapsed * 4.5) * 0.25;
+      if (this.pingTimer <= 0) {
+        this.pingGroup.visible = false;
+        this.pingPos = null;
+      }
+    }
+
     // Update target practice targets
     if (this.currentMode === 'practice') {
       let aliveCount = 0;
@@ -2164,9 +2332,13 @@ export class ShadowStrikeEngine {
     // Auto-Aim Body Lock: smoothly snaps/tracks nearest visible enemy torso
     this.updateBodyAutoAim(p, dt, manualLookMag, aiming, wantsFire);
 
-    // Movement input vector
+    // Movement input vector (with mobile Auto-Run sprint lock support)
+    if (this.joyY < -0.25 || this.keys.has('KeyS') || this.keys.has('ArrowDown')) {
+      this.autoRun = false;
+    }
     let ix = this.joyX;
     let iz = -this.joyY; // joyY > 0 is forward (-Z)
+    if (this.autoRun && Math.abs(iz) < 0.15) iz = -1;
     if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) ix -= 1;
     if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) ix += 1;
     if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) iz -= 1;
@@ -2182,7 +2354,7 @@ export class ShadowStrikeEngine {
     const wantsSprint =
       !aiming &&
       !crouching &&
-      (this.keys.has('ShiftLeft') || this.joyY > 0.85) &&
+      (this.autoRun || this.keys.has('ShiftLeft') || this.joyY > 0.85) &&
       inputLen > 0.4 &&
       this.stamina > 8;
 
@@ -2313,6 +2485,25 @@ export class ShadowStrikeEngine {
           p.reserve -= take;
         }
         this.audio.playReload('complete');
+      }
+    }
+
+    // Active carryable Medkit quick-heal timer (cancels if firing or sprinting)
+    if (this.healTimer > 0) {
+      if (wantsFire || wantsSprint) {
+        this.healTimer = 0;
+      } else {
+        this.healTimer -= dt;
+        if (this.healTimer <= 0) {
+          this.healTimer = 0;
+          if (this.medkits > 0) {
+            this.medkits--;
+            p.hp = Math.min(p.maxHp, p.hp + 55);
+            p.armor = Math.min(p.maxArmor, p.armor + 25);
+            this.audio.playHealComplete();
+            this.setShotBadge('pickup', 55, '+55 HP / +25 ARMOR');
+          }
+        }
       }
     }
 
@@ -2764,6 +2955,10 @@ export class ShadowStrikeEngine {
     if (victim.hp <= 0) {
       victim.alive = false;
       victim.respawnTimer = victim.isPlayer ? 2.6 : 3.2;
+
+      if (!victim.isPlayer && isBattleRoyaleMode(this.currentMode)) {
+        this.spawnLootDrop(victim.pos);
+      }
 
       if (attacker.team === 'alpha') this.teamAlphaScore++;
       else if (attacker.team === 'bravo') this.teamBravoScore++;
@@ -3395,6 +3590,21 @@ export class ShadowStrikeEngine {
       }
     }
 
+    // Battle Royale storm awareness: rotate safely inward when outside shrinking zone
+    if (!evadingGrenade && this.zoneActive) {
+      const distZone = Math.hypot(b.pos.x - this.zoneCenter.x, b.pos.z - this.zoneCenter.y);
+      if (distZone > this.zoneRadius * 0.94) {
+        const dxz = this.zoneNextCenter.x - b.pos.x;
+        const dzz = this.zoneNextCenter.y - b.pos.z;
+        const len = Math.max(0.01, Math.hypot(dxz, dzz));
+        moveX = dxz / len;
+        moveZ = dzz / len;
+        b.yaw = lerpAngle(b.yaw, Math.atan2(-moveX, -moveZ), 1 - Math.exp(-8 * dt));
+        b.aiState = 'retreat';
+        evadingGrenade = true;
+      }
+    }
+
     if (!evadingGrenade && target && hasLos && bestDist < prof.sightRange) {
       // Subtle predictive target lead for higher AI tiers
       const leadScale =
@@ -3989,8 +4199,10 @@ export class ShadowStrikeEngine {
       pk.mesh.rotation.y += dt * 1.4;
       pk.mesh.position.y = Math.sin(this.elapsed * 2.8 + pk.pos.x) * 0.08;
 
-      if (p && p.alive && p.pos.distanceTo(pk.pos) < 1.8) {
-        const needsMed = pk.kind === 'medkit' && (p.hp < p.maxHp || p.armor < p.maxArmor);
+      if (p && p.alive && p.pos.distanceTo(pk.pos) < 1.95) {
+        const needsMed =
+          pk.kind === 'medkit' &&
+          (p.hp < p.maxHp || p.armor < p.maxArmor || this.medkits < 4);
         const wSpec = WEAPONS[p.weaponId];
         const needsAmmo =
           pk.kind === 'ammo' &&
@@ -3998,17 +4210,161 @@ export class ShadowStrikeEngine {
 
         if (needsMed || needsAmmo) {
           pk.active = false;
-          pk.respawnTimer = 22;
+          pk.respawnTimer = 24;
           pk.mesh.visible = false;
           this.audio.playPickup(pk.kind);
           if (pk.kind === 'medkit') {
-            p.hp = Math.min(p.maxHp, p.hp + 45);
-            p.armor = Math.min(p.maxArmor, p.armor + 30);
-            this.setShotBadge('pickup', 45, '+45 HP / +30 ARMOR');
+            p.hp = Math.min(p.maxHp, p.hp + 30);
+            p.armor = Math.min(p.maxArmor, p.armor + 25);
+            this.medkits = Math.min(4, this.medkits + 1);
+            this.setShotBadge('pickup', 30, '+1 MEDKIT / +25 ARMOR');
           } else {
             p.reserve = Math.min(wSpec.reserveAmmo * 2, p.reserve + wSpec.magSize * 2);
             this.grenadesRemaining = Math.min(3, this.grenadesRemaining + 1);
             this.setShotBadge('pickup', wSpec.magSize * 2, 'AMMO & +1 FRAG');
+          }
+        }
+      }
+    }
+  }
+
+  private initSafeZone(mode: GameMode): void {
+    this.zoneActive = isBattleRoyaleMode(mode);
+    if (this.zoneWallMesh) {
+      this.scene.remove(this.zoneWallMesh);
+      this.zoneWallMesh = null;
+    }
+    if (this.zoneFloorRing) {
+      this.scene.remove(this.zoneFloorRing);
+      this.zoneFloorRing = null;
+    }
+    if (!this.zoneActive) return;
+
+    const half = this.arena?.halfSize || 162;
+    this.zonePhase = 1;
+    this.zoneRadius = half * 0.96;
+    this.zoneStartRadius = this.zoneRadius;
+    this.zoneNextRadius = half * 0.56;
+    this.zoneCenter.set(0, 0);
+    this.zoneStartCenter.set(0, 0);
+    const maxShift = half * 0.24;
+    this.zoneNextCenter.set((Math.random() - 0.5) * 2 * maxShift, (Math.random() - 0.5) * 2 * maxShift);
+    this.zoneTimer = 42;
+    this.zoneShrinking = false;
+    this.zoneDmgAccum = 0;
+    this.zoneWarnPlayed = false;
+
+    const wallGeo = new THREE.CylinderGeometry(1, 1, 90, 48, 1, true);
+    const wallMat = new THREE.MeshBasicMaterial({
+      color: 0x38bdf8,
+      transparent: true,
+      opacity: 0.16,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    this.zoneWallMesh = new THREE.Mesh(wallGeo, wallMat);
+    this.zoneWallMesh.position.set(0, 45, 0);
+    this.zoneWallMesh.scale.set(this.zoneRadius, 1, this.zoneRadius);
+    this.scene.add(this.zoneWallMesh);
+
+    const ringGeo = new THREE.RingGeometry(0.985, 1.0, 64);
+    ringGeo.rotateX(-Math.PI / 2);
+    const ringMat = new THREE.MeshBasicMaterial({
+      color: 0x7dd3fc,
+      transparent: true,
+      opacity: 0.85,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    this.zoneFloorRing = new THREE.Mesh(ringGeo, ringMat);
+    this.zoneFloorRing.position.set(0, 0.22, 0);
+    this.zoneFloorRing.scale.set(this.zoneRadius, 1, this.zoneRadius);
+    this.scene.add(this.zoneFloorRing);
+  }
+
+  private updateSafeZone(dt: number): void {
+    if (!this.zoneActive || this.phase !== 'playing') return;
+
+    this.zoneTimer -= dt;
+    if (!this.zoneShrinking && this.zoneTimer <= 5 && !this.zoneWarnPlayed) {
+      this.zoneWarnPlayed = true;
+      this.audio.playZoneWarn();
+      this.statusBanner = `Safe Zone Closing · Phase ${this.zonePhase}`;
+      this.statusBannerTimer = 2.6;
+    }
+
+    if (this.zoneTimer <= 0) {
+      if (!this.zoneShrinking) {
+        this.zoneShrinking = true;
+        this.zoneStartRadius = this.zoneRadius;
+        this.zoneStartCenter.copy(this.zoneCenter);
+        this.zoneTimer = this.zonePhase === 1 ? 36 : this.zonePhase === 2 ? 30 : 24;
+      } else {
+        this.zoneShrinking = false;
+        this.zoneRadius = this.zoneNextRadius;
+        this.zoneCenter.copy(this.zoneNextCenter);
+        this.zonePhase++;
+        this.zoneWarnPlayed = false;
+        const targets = [92, 48, 22, 8];
+        const nextR = targets[Math.min(targets.length - 1, this.zonePhase - 1)];
+        const shift = Math.max(0, this.zoneRadius - nextR) * 0.65;
+        this.zoneNextRadius = nextR;
+        this.zoneNextCenter.set(
+          this.zoneCenter.x + (Math.random() - 0.5) * shift,
+          this.zoneCenter.y + (Math.random() - 0.5) * shift
+        );
+        this.zoneTimer = this.zonePhase <= 3 ? 28 : 20;
+      }
+    }
+
+    if (this.zoneShrinking) {
+      const total = this.zonePhase === 1 ? 36 : this.zonePhase === 2 ? 30 : 24;
+      const t = Math.max(0, Math.min(1, 1 - this.zoneTimer / total));
+      this.zoneRadius = THREE.MathUtils.lerp(this.zoneStartRadius, this.zoneNextRadius, t);
+      this.zoneCenter.lerpVectors(this.zoneStartCenter, this.zoneNextCenter, t);
+    }
+
+    if (this.zoneWallMesh) {
+      this.zoneWallMesh.position.set(this.zoneCenter.x, 45, this.zoneCenter.y);
+      this.zoneWallMesh.scale.set(this.zoneRadius, 1, this.zoneRadius);
+      (this.zoneWallMesh.material as THREE.MeshBasicMaterial).opacity =
+        0.14 + Math.sin(this.elapsed * 2.8) * 0.035;
+    }
+    if (this.zoneFloorRing) {
+      this.zoneFloorRing.position.set(this.zoneCenter.x, 0.22, this.zoneCenter.y);
+      this.zoneFloorRing.scale.set(this.zoneRadius, 1, this.zoneRadius);
+    }
+
+    // Apply storm damage once per second to any operator outside the zone
+    this.zoneDmgAccum += dt;
+    if (this.zoneDmgAccum >= 1.0) {
+      this.zoneDmgAccum = 0;
+      const dmg = 3 + this.zonePhase * 2;
+      for (const a of this.actors) {
+        if (!a.alive) continue;
+        const d = Math.hypot(a.pos.x - this.zoneCenter.x, a.pos.z - this.zoneCenter.y);
+        if (d > this.zoneRadius) {
+          a.hp = Math.max(0, a.hp - dmg);
+          if (a.isPlayer) {
+            this.damageFlash = Math.max(this.damageFlash, 0.26);
+          }
+          if (a.hp <= 0) {
+            a.alive = false;
+            if (a.isPlayer) {
+              this.deaths++;
+              this.statusBanner = 'Eliminated by Storm';
+              this.statusBannerTimer = 2.4;
+            }
+            this.killFeed.unshift({
+              id: this.nextKillId++,
+              killer: 'STORM',
+              victim: a.name,
+              weapon: 'Zone',
+              headshot: false,
+              killerTeam: 'ffa',
+              timeLeft: 4.5,
+            });
+            if (this.killFeed.length > 4) this.killFeed.pop();
           }
         }
       }
@@ -4513,6 +4869,36 @@ export class ShadowStrikeEngine {
       chuteDeployed: this.airdropPhase === 'parachute',
       planeCameraInterior: this.planeCameraInterior,
       aliveTotal: this.actors.filter((a) => a.alive).length,
+      medkits: this.medkits,
+      healing: this.healTimer > 0,
+      healProgress: this.healTimer > 0 ? Math.min(1, 1 - this.healTimer / this.healDuration) : 0,
+      autoRun: this.autoRun,
+      zoneActive: this.zoneActive,
+      zonePhase: this.zonePhase,
+      zoneRadius: this.zoneRadius,
+      zoneCenterX: this.zoneCenter.x,
+      zoneCenterZ: this.zoneCenter.y,
+      zoneNextRadius: this.zoneNextRadius,
+      zoneNextCenterX: this.zoneNextCenter.x,
+      zoneNextCenterZ: this.zoneNextCenter.y,
+      zoneTimer: Math.max(0, Math.ceil(this.zoneTimer)),
+      zoneShrinking: this.zoneShrinking,
+      outsideZone:
+        this.zoneActive &&
+        Math.hypot(p.pos.x - this.zoneCenter.x, p.pos.z - this.zoneCenter.y) > this.zoneRadius,
+      pingMarker: (() => {
+        if (!this.pingPos || this.pingTimer <= 0) return null;
+        _v1.set(this.pingPos.x, this.pingPos.y + 2.6, this.pingPos.z).project(this.camera);
+        const visible = _v1.z >= -1 && _v1.z <= 1;
+        return {
+          x: this.pingPos.x,
+          z: this.pingPos.z,
+          screenX: (_v1.x * 0.5 + 0.5) * 100,
+          screenY: (-_v1.y * 0.5 + 0.5) * 100,
+          dist: Math.round(p.pos.distanceTo(this.pingPos)),
+          visible,
+        };
+      })(),
     });
   }
 

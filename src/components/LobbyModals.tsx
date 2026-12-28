@@ -19,11 +19,14 @@ import {
   CHARACTERS,
   EVENTS,
   getRankTier,
+  isWeaponUnlocked,
   MAPS,
   MISSIONS,
   MODES,
   SQUAD_BOTS,
   STORE_ITEMS,
+  WEAPON_CATEGORIES,
+  WEAPON_STORE_ITEMS,
   WEAPONS,
 } from '../game/catalog';
 import {
@@ -31,6 +34,7 @@ import {
   LoadoutConfig,
   MapId,
   PlayerProfile,
+  WeaponSpec,
 } from '../game/types';
 
 interface MatchmakingOverlayProps {
@@ -338,92 +342,322 @@ export const InventoryPanel: React.FC<InventoryPanelProps> = ({
 
 interface StorePanelProps {
   profile: PlayerProfile;
+  loadout: LoadoutConfig;
   onBuyItem: (itemId: string) => void;
   onEquipItem: (itemId: string) => void;
+  onBuyWeapon: (weaponItemId: string) => void;
+  onEquipWeapon: (weaponItemId: string) => void;
 }
+
+const WEAPON_MINI_STATS: { key: keyof WeaponSpec['stats']; label: string }[] = [
+  { key: 'damage', label: 'DMG' },
+  { key: 'rate', label: 'RATE' },
+  { key: 'range', label: 'RNG' },
+  { key: 'control', label: 'CTRL' },
+];
 
 export const StorePanel: React.FC<StorePanelProps> = ({
   profile,
+  loadout,
   onBuyItem,
   onEquipItem,
-}) => (
-  <div className="space-y-2.5">
-    <div className="flex items-center justify-between px-3 py-2 border border-amber-500/35 bg-amber-500/10">
-      <span className="text-xs font-display uppercase tracking-wider text-slate-200">
-        Tactical Balance
-      </span>
-      <span className="font-mono-hud font-bold text-sm text-amber-400 flex items-center gap-1.5">
-        <Coins className="w-4 h-4" />
-        {profile.credits}
-      </span>
-    </div>
+  onBuyWeapon,
+  onEquipWeapon,
+}) => {
+  const [storeTab, setStoreTab] = useState<'weapons' | 'cosmetics'>('weapons');
+  const [catFilter, setCatFilter] = useState<'All' | WeaponSpec['category']>('All');
 
-    {STORE_ITEMS.map((item) => {
-      const owned = profile.ownedItems.includes(item.id);
-      const equipped = profile.equippedSkinId === item.id;
-      const canAfford = profile.credits >= item.priceCredits;
-      return (
-        <div
-          key={item.id}
-          className="p-3 border border-white/10 bg-white/[0.03] flex flex-col gap-2"
+  const filteredWeapons =
+    catFilter === 'All'
+      ? WEAPON_STORE_ITEMS
+      : WEAPON_STORE_ITEMS.filter((w) => w.category === catFilter);
+
+  const unlockedCount = WEAPON_STORE_ITEMS.filter((w) =>
+    isWeaponUnlocked(w, profile)
+  ).length;
+
+  return (
+    <div className="space-y-3">
+      {/* Balance + Level Strip */}
+      <div className="flex items-center justify-between px-3 py-2 border border-amber-500/35 bg-amber-500/10">
+        <div className="flex items-center gap-2">
+          <span className="px-1.5 py-0.5 border border-amber-400/50 bg-[#080c12] font-mono-hud font-bold text-[10px] text-amber-300">
+            LVL {profile.level}
+          </span>
+          <span className="text-[11px] font-display uppercase tracking-wider text-slate-200">
+            {unlockedCount}/{WEAPON_STORE_ITEMS.length} Guns
+          </span>
+        </div>
+        <span className="font-mono-hud font-bold text-sm text-amber-400 flex items-center gap-1.5">
+          <Coins className="w-4 h-4" />
+          {profile.credits}
+        </span>
+      </div>
+
+      {/* Store Section Tabs */}
+      <div className="grid grid-cols-2 gap-1.5">
+        <button
+          onClick={() => setStoreTab('weapons')}
+          className={`py-2 text-xs font-display font-bold uppercase tracking-wider border cursor-pointer transition-colors ${
+            storeTab === 'weapons'
+              ? 'bg-amber-500 border-amber-400 text-[#0a0e13]'
+              : 'bg-white/[0.03] border-white/15 text-slate-300 hover:border-white/35'
+          }`}
         >
-          <div className="flex items-start justify-between gap-2">
-            <div>
-              <div className="flex items-center gap-2">
-                <span
-                  className="w-2.5 h-2.5 rounded-sm shrink-0"
-                  style={{ backgroundColor: item.accentHex }}
-                />
-                <span className="font-display font-bold text-xs uppercase tracking-wide text-slate-100">
-                  {item.name}
-                </span>
-              </div>
-              <p className="text-[11px] text-slate-400 mt-1 leading-relaxed">
-                {item.description}
-              </p>
-            </div>
-            <span className="text-[10px] font-display uppercase tracking-wider text-slate-400 whitespace-nowrap border border-white/10 px-1.5 py-0.5">
-              {item.tag}
-            </span>
+          Weapons
+        </button>
+        <button
+          onClick={() => setStoreTab('cosmetics')}
+          className={`py-2 text-xs font-display font-bold uppercase tracking-wider border cursor-pointer transition-colors ${
+            storeTab === 'cosmetics'
+              ? 'bg-amber-500 border-amber-400 text-[#0a0e13]'
+              : 'bg-white/[0.03] border-white/15 text-slate-300 hover:border-white/35'
+          }`}
+        >
+          Operators & Skins
+        </button>
+      </div>
+
+      {storeTab === 'weapons' && (
+        <div className="space-y-2.5">
+          {/* Category Filter Chips */}
+          <div className="flex flex-wrap gap-1.5">
+            {(['All', ...WEAPON_CATEGORIES] as const).map((cat) => {
+              const active = catFilter === cat;
+              return (
+                <button
+                  key={cat}
+                  onClick={() => setCatFilter(cat)}
+                  className={`px-2 py-1 text-[10px] font-display font-bold uppercase tracking-wider border cursor-pointer transition-colors ${
+                    active
+                      ? 'bg-amber-500/20 border-amber-400 text-amber-300'
+                      : 'bg-white/[0.02] border-white/10 text-slate-400 hover:text-slate-200 hover:border-white/25'
+                  }`}
+                >
+                  {cat}
+                </button>
+              );
+            })}
           </div>
 
-          <div className="flex items-center justify-between">
-            <span className="font-mono-hud text-xs text-amber-300 flex items-center gap-1">
-              <Coins className="w-3.5 h-3.5" />
-              {item.priceCredits}
-            </span>
-            {owned ? (
-              <button
-                onClick={() => onEquipItem(item.id)}
-                className={`px-3 py-1.5 text-[11px] font-display font-bold uppercase tracking-wider border cursor-pointer flex items-center gap-1 ${
-                  equipped
-                    ? 'bg-emerald-500/20 border-emerald-500 text-emerald-300'
-                    : 'bg-white/10 border-white/25 hover:border-amber-500 text-slate-100'
-                }`}
-              >
-                <Check className="w-3 h-3" />
-                {equipped ? 'Equipped' : item.characterId ? 'Select Operator' : 'Equip'}
-              </button>
-            ) : (
-              <button
-                onClick={() => onBuyItem(item.id)}
-                disabled={!canAfford}
-                className={`px-3 py-1.5 text-[11px] font-display font-bold uppercase tracking-wider flex items-center gap-1 ${
-                  canAfford
-                    ? 'bg-amber-500 hover:bg-amber-400 text-[#0a0e13] cursor-pointer'
-                    : 'bg-white/5 border border-white/10 text-slate-500 cursor-not-allowed'
-                }`}
-              >
-                {canAfford ? <Sparkles className="w-3 h-3" /> : <Lock className="w-3 h-3" />}
-                {canAfford ? 'Unlock' : 'Need Credits'}
-              </button>
-            )}
+          {/* Weapon Store Cards */}
+          <div className="space-y-2">
+            {filteredWeapons.map((w) => {
+              const unlocked = isWeaponUnlocked(w, profile);
+              const activeId =
+                w.slot === 'primary'
+                  ? profile.equippedPrimaryId || `w_${loadout.primary}`
+                  : profile.equippedSecondaryId || `w_${loadout.secondary}`;
+              const equipped =
+                unlocked &&
+                activeId === w.id &&
+                (w.slot === 'primary'
+                  ? loadout.primary === w.baseWeaponId
+                  : loadout.secondary === w.baseWeaponId);
+              const canAfford = profile.credits >= w.priceCredits;
+
+              let statusLabel = 'FREE';
+              let statusClass = 'border-emerald-500/50 text-emerald-300 bg-emerald-500/10';
+              if (equipped) {
+                statusLabel = 'EQUIPPED';
+                statusClass = 'border-emerald-400 text-emerald-200 bg-emerald-500/20';
+              } else if (unlocked && w.unlockType !== 'free') {
+                statusLabel = 'OWNED';
+                statusClass = 'border-sky-400/50 text-sky-300 bg-sky-500/10';
+              } else if (w.unlockType === 'level') {
+                statusLabel = `LVL ${w.requiredLevel}`;
+                statusClass = 'border-violet-400/55 text-violet-300 bg-violet-500/10';
+              } else if (w.unlockType === 'credits') {
+                statusLabel = `${w.priceCredits} CR`;
+                statusClass = 'border-amber-400/55 text-amber-300 bg-amber-500/10';
+              }
+
+              return (
+                <div
+                  key={w.id}
+                  className={`p-3 border flex flex-col gap-2 ${
+                    equipped
+                      ? 'bg-emerald-500/[0.06] border-emerald-500/50'
+                      : 'bg-white/[0.03] border-white/10'
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2">
+                        <span
+                          className="w-2.5 h-2.5 rounded-sm shrink-0 border border-white/25"
+                          style={{ backgroundColor: w.accentHex }}
+                        />
+                        <span className="font-display font-bold text-xs uppercase tracking-wide text-slate-100 truncate">
+                          {w.name}
+                        </span>
+                      </div>
+                      <div className="text-[10px] font-display uppercase tracking-wider text-slate-400 mt-0.5">
+                        {w.category} · {w.slot === 'primary' ? 'Primary' : 'Sidearm'}
+                      </div>
+                    </div>
+                    <span
+                      className={`px-1.5 py-0.5 text-[10px] font-mono-hud font-bold uppercase border whitespace-nowrap ${statusClass}`}
+                    >
+                      {statusLabel}
+                    </span>
+                  </div>
+
+                  <p className="text-[11px] text-slate-400 leading-snug">{w.description}</p>
+
+                  {/* Mini Stat Bars */}
+                  <div className="grid grid-cols-2 gap-x-3 gap-y-1">
+                    {WEAPON_MINI_STATS.map((st) => (
+                      <div key={st.key} className="flex items-center gap-1.5">
+                        <span className="w-7 text-[9px] font-mono-hud text-slate-400">
+                          {st.label}
+                        </span>
+                        <div className="flex-1 h-1 bg-white/10 overflow-hidden">
+                          <div
+                            className="h-full"
+                            style={{
+                              width: `${w.stats[st.key]}%`,
+                              backgroundColor: w.accentHex,
+                            }}
+                          />
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+
+                  <div className="flex items-center justify-between pt-0.5">
+                    <span className="text-[10px] font-mono-hud text-slate-400">
+                      {w.unlockType === 'free'
+                        ? 'Starter Issue'
+                        : w.unlockType === 'level'
+                        ? `Requires Level ${w.requiredLevel}`
+                        : unlocked
+                        ? 'Purchased'
+                        : `Cost: ${w.priceCredits} Credits`}
+                    </span>
+
+                    {unlocked ? (
+                      <button
+                        onClick={() => onEquipWeapon(w.id)}
+                        disabled={equipped}
+                        className={`px-3 py-1.5 text-[11px] font-display font-bold uppercase tracking-wider border flex items-center gap-1 ${
+                          equipped
+                            ? 'bg-emerald-500/20 border-emerald-500 text-emerald-300 cursor-default'
+                            : 'bg-white/10 border-white/25 hover:border-amber-500 text-slate-100 cursor-pointer'
+                        }`}
+                      >
+                        <Check className="w-3 h-3" />
+                        {equipped ? 'Equipped' : 'Equip'}
+                      </button>
+                    ) : w.unlockType === 'level' ? (
+                      <button
+                        disabled
+                        className="px-3 py-1.5 text-[10px] font-display font-bold uppercase tracking-wider border border-violet-400/35 bg-violet-500/10 text-violet-300/90 flex items-center gap-1 cursor-not-allowed"
+                      >
+                        <Lock className="w-3 h-3" />
+                        Unlock @ LVL {w.requiredLevel}
+                      </button>
+                    ) : (
+                      <button
+                        onClick={() => onBuyWeapon(w.id)}
+                        disabled={!canAfford}
+                        className={`px-3 py-1.5 text-[11px] font-display font-bold uppercase tracking-wider flex items-center gap-1 ${
+                          canAfford
+                            ? 'bg-amber-500 hover:bg-amber-400 text-[#0a0e13] cursor-pointer'
+                            : 'bg-white/5 border border-white/10 text-slate-500 cursor-not-allowed'
+                        }`}
+                      >
+                        {canAfford ? (
+                          <Coins className="w-3 h-3" />
+                        ) : (
+                          <Lock className="w-3 h-3" />
+                        )}
+                        {canAfford ? `Buy · ${w.priceCredits} CR` : `${w.priceCredits} CR`}
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
           </div>
         </div>
-      );
-    })}
-  </div>
-);
+      )}
+
+      {storeTab === 'cosmetics' && (
+        <div className="space-y-2.5">
+          {STORE_ITEMS.map((item) => {
+            const owned = profile.ownedItems.includes(item.id);
+            const equipped = profile.equippedSkinId === item.id;
+            const canAfford = profile.credits >= item.priceCredits;
+            return (
+              <div
+                key={item.id}
+                className="p-3 border border-white/10 bg-white/[0.03] flex flex-col gap-2"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <span
+                        className="w-2.5 h-2.5 rounded-sm shrink-0"
+                        style={{ backgroundColor: item.accentHex }}
+                      />
+                      <span className="font-display font-bold text-xs uppercase tracking-wide text-slate-100">
+                        {item.name}
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-slate-400 mt-1 leading-relaxed">
+                      {item.description}
+                    </p>
+                  </div>
+                  <span className="text-[10px] font-display uppercase tracking-wider text-slate-400 whitespace-nowrap border border-white/10 px-1.5 py-0.5">
+                    {item.tag}
+                  </span>
+                </div>
+
+                <div className="flex items-center justify-between">
+                  <span className="font-mono-hud text-xs text-amber-300 flex items-center gap-1">
+                    <Coins className="w-3.5 h-3.5" />
+                    {item.priceCredits}
+                  </span>
+                  {owned ? (
+                    <button
+                      onClick={() => onEquipItem(item.id)}
+                      className={`px-3 py-1.5 text-[11px] font-display font-bold uppercase tracking-wider border cursor-pointer flex items-center gap-1 ${
+                        equipped
+                          ? 'bg-emerald-500/20 border-emerald-500 text-emerald-300'
+                          : 'bg-white/10 border-white/25 hover:border-amber-500 text-slate-100'
+                      }`}
+                    >
+                      <Check className="w-3 h-3" />
+                      {equipped ? 'Equipped' : item.characterId ? 'Select Operator' : 'Equip'}
+                    </button>
+                  ) : (
+                    <button
+                      onClick={() => onBuyItem(item.id)}
+                      disabled={!canAfford}
+                      className={`px-3 py-1.5 text-[11px] font-display font-bold uppercase tracking-wider flex items-center gap-1 ${
+                        canAfford
+                          ? 'bg-amber-500 hover:bg-amber-400 text-[#0a0e13] cursor-pointer'
+                          : 'bg-white/5 border border-white/10 text-slate-500 cursor-not-allowed'
+                      }`}
+                    >
+                      {canAfford ? (
+                        <Sparkles className="w-3 h-3" />
+                      ) : (
+                        <Lock className="w-3 h-3" />
+                      )}
+                      {canAfford ? 'Unlock' : 'Need Credits'}
+                    </button>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+};
 
 interface MissionsPanelProps {
   profile: PlayerProfile;
@@ -636,19 +870,27 @@ export const ProfilePanel: React.FC<ProfilePanelProps> = ({
   const tier = getRankTier(profile.rankPoints);
   const xpIntoLevel = profile.xp % 500;
   const xpPct = Math.round((xpIntoLevel / 500) * 100);
+  const unlockedWeaponsCount = WEAPON_STORE_ITEMS.filter((w) =>
+    isWeaponUnlocked(w, profile)
+  ).length;
+  const nextLevel = profile.level + 1;
+  const nextLevelUnlocks = WEAPON_STORE_ITEMS.filter(
+    (w) => w.unlockType === 'level' && w.requiredLevel === nextLevel
+  );
 
   return (
     <div className="space-y-3.5">
-      <div className="p-3.5 border border-white/10 bg-white/[0.03] flex items-center justify-between gap-3">
-        <div className="flex items-center gap-3">
+      {/* Operator Identity & Metallic Level Hex Badge */}
+      <div className="p-3.5 border border-amber-500/35 bg-gradient-to-r from-amber-500/10 via-white/[0.03] to-white/[0.02] flex items-center justify-between gap-3">
+        <div className="flex items-center gap-3 min-w-0">
           <div
-            className="w-11 h-11 flex items-center justify-center border"
+            className="w-11 h-11 shrink-0 flex items-center justify-center border"
             style={{ borderColor: tier.color, background: `${tier.color}1e` }}
           >
             <User className="w-5 h-5" style={{ color: tier.color }} />
           </div>
-          <div>
-            <div className="font-display font-bold text-base uppercase tracking-wider text-slate-100">
+          <div className="min-w-0">
+            <div className="font-display font-bold text-base uppercase tracking-wider text-slate-100 truncate">
               {profile.callsign}
             </div>
             <div className="flex items-center gap-2 text-xs">
@@ -659,21 +901,80 @@ export const ProfilePanel: React.FC<ProfilePanelProps> = ({
             </div>
           </div>
         </div>
-        <div className="text-right">
-          <div className="text-[10px] font-display uppercase text-slate-400">Level</div>
-          <div className="font-mono-hud font-bold text-xl text-amber-400">{profile.level}</div>
+
+        {/* Metallic Hex Level Crest */}
+        <div className="relative w-14 h-14 shrink-0 flex items-center justify-center">
+          <svg viewBox="0 0 64 64" className="absolute inset-0 w-full h-full">
+            <polygon
+              points="32,3 58,18 58,46 32,61 6,46 6,18"
+              fill="#0c121b"
+              stroke="#F59E0B"
+              strokeWidth="2.5"
+            />
+            <polygon
+              points="32,8 53,20.5 53,43.5 32,56 11,43.5 11,20.5"
+              fill="rgba(245,158,11,0.12)"
+              stroke="rgba(255,255,255,0.2)"
+              strokeWidth="1"
+            />
+          </svg>
+          <div className="relative text-center leading-none">
+            <div className="text-[8px] font-display font-bold uppercase tracking-[0.14em] text-amber-300">
+              LVL
+            </div>
+            <div className="font-mono-hud font-bold text-lg text-slate-100">
+              {profile.level}
+            </div>
+          </div>
         </div>
       </div>
 
-      <div>
-        <div className="flex items-center justify-between text-[11px] mb-1">
-          <span className="text-slate-400">XP Progress</span>
+      {/* Level XP Progress */}
+      <div className="p-2.5 border border-white/10 bg-white/[0.03] space-y-1.5">
+        <div className="flex items-center justify-between text-[11px]">
+          <span className="font-display font-semibold uppercase tracking-wider text-amber-300">
+            Level {profile.level} → Level {nextLevel}
+          </span>
           <span className="font-mono-hud text-slate-200">{xpIntoLevel} / 500 XP</span>
         </div>
-        <div className="h-1.5 w-full bg-white/10 overflow-hidden">
-          <div className="h-full bg-amber-500" style={{ width: `${xpPct}%` }} />
+        <div className="h-2 w-full bg-white/10 overflow-hidden">
+          <div
+            className="h-full bg-gradient-to-r from-amber-600 to-amber-400 transition-[width] duration-300"
+            style={{ width: `${xpPct}%` }}
+          />
+        </div>
+        <div className="flex items-center justify-between text-[10px] text-slate-400">
+          <span>Total XP: {profile.xp}</span>
+          <span>{500 - xpIntoLevel} XP to next level</span>
         </div>
       </div>
+
+      {/* Next Level Weapon Unlocks Preview */}
+      {nextLevelUnlocks.length > 0 && (
+        <div className="p-2.5 border border-violet-400/35 bg-violet-500/10 space-y-1.5">
+          <div className="text-[10px] font-display font-bold uppercase tracking-wider text-violet-300 flex items-center gap-1.5">
+            <Lock className="w-3 h-3" />
+            Unlocks at Level {nextLevel}
+          </div>
+          <div className="space-y-1">
+            {nextLevelUnlocks.map((w) => (
+              <div
+                key={w.id}
+                className="flex items-center justify-between text-[11px] text-slate-200"
+              >
+                <span className="flex items-center gap-1.5 font-display font-semibold uppercase">
+                  <span
+                    className="w-2 h-2 rounded-sm"
+                    style={{ backgroundColor: w.accentHex }}
+                  />
+                  {w.name}
+                </span>
+                <span className="text-[10px] text-slate-400">{w.category}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       <div>
         <label className="text-[11px] text-slate-400 block mb-1">Operator Callsign</label>
@@ -697,7 +998,19 @@ export const ProfilePanel: React.FC<ProfilePanelProps> = ({
         </div>
       </div>
 
+      {/* Career Stats + Weapons Unlocked */}
       <div className="grid grid-cols-2 gap-2">
+        <div className="p-2.5 border border-amber-500/30 bg-amber-500/[0.06] col-span-2 flex items-center justify-between">
+          <div>
+            <div className="text-[10px] font-display uppercase text-amber-300">
+              Weapons Unlocked
+            </div>
+            <div className="font-mono-hud font-bold text-lg text-slate-100">
+              {unlockedWeaponsCount} / {WEAPON_STORE_ITEMS.length}
+            </div>
+          </div>
+          <Crosshair className="w-5 h-5 text-amber-400/80" />
+        </div>
         <StatBox icon={<Award className="w-3.5 h-3.5 text-amber-400" />} label="Wins" value={profile.wins} />
         <StatBox label="Matches" value={profile.matchesPlayed} />
         <StatBox label="Eliminations" value={profile.totalKills} />

@@ -168,6 +168,20 @@ export interface SquadBotSpec {
   kd: string;
 }
 
+export interface WeaponStoreItem {
+  id: string;
+  baseWeaponId: WeaponId;
+  name: string;
+  category: WeaponSpec['category'];
+  unlockType: 'free' | 'level' | 'credits';
+  requiredLevel: number;
+  priceCredits: number;
+  accentHex: string;
+  description: string;
+  slot: 'primary' | 'secondary';
+  stats: WeaponSpec['stats'];
+}
+
 export interface PlayerProfile {
   callsign: string;
   credits: number;
@@ -180,11 +194,35 @@ export interface PlayerProfile {
   totalHeadshots: number;
   totalDamage: number;
   ownedItems: string[];
+  ownedWeapons?: string[];
+  equippedPrimaryId?: string;
+  equippedSecondaryId?: string;
   equippedSkinId: string;
   claimedMissions: string[];
   claimedEvents: string[];
   favoriteBots: string[];
 }
+
+export type HudElementId =
+  | 'joystick'
+  | 'fire'
+  | 'aim'
+  | 'jump'
+  | 'crouch'
+  | 'reload'
+  | 'switch'
+  | 'grenade'
+  | 'actions'
+  | 'minimap';
+
+export interface HudElementTransform {
+  x: number; // viewport % (0..100), center anchor
+  y: number; // viewport % (0..100), center anchor
+  scale: number; // 0.65..1.55
+  opacity: number; // 0.3..1.0
+}
+
+export type HudLayout = Record<HudElementId, HudElementTransform>;
 
 export interface GameSettings {
   sensitivity: number; // 0.3 to 2.0
@@ -197,6 +235,7 @@ export interface GameSettings {
   cameraView: CameraViewMode;
   showTouchControls: 'auto' | 'always' | 'off';
   botDifficulty: BotDifficulty;
+  hudLayout?: HudLayout;
 }
 
 export interface AABB {
@@ -329,6 +368,29 @@ export interface HudSnapshot {
   chuteDeployed: boolean;
   planeCameraInterior: boolean;
   aliveTotal: number;
+  medkits: number;
+  healing: boolean;
+  healProgress: number; // 0..1
+  autoRun: boolean;
+  zoneActive: boolean;
+  zonePhase: number;
+  zoneRadius: number;
+  zoneCenterX: number;
+  zoneCenterZ: number;
+  zoneNextRadius: number;
+  zoneNextCenterX: number;
+  zoneNextCenterZ: number;
+  zoneTimer: number;
+  zoneShrinking: boolean;
+  outsideZone: boolean;
+  pingMarker: {
+    x: number;
+    z: number;
+    screenX: number;
+    screenY: number;
+    dist: number;
+    visible: boolean;
+  } | null;
 }
 
 export interface MatchResult {

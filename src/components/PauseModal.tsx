@@ -1,5 +1,5 @@
 import React from 'react';
-import { Home, Play, RotateCcw } from 'lucide-react';
+import { Home, Play, RotateCcw, Sliders } from 'lucide-react';
 import { GameSettings, QualityLevel } from '../game/types';
 
 interface PauseModalProps {
@@ -8,6 +8,7 @@ interface PauseModalProps {
   onRestart: () => void;
   onMenu: () => void;
   onUpdateSettings: (settings: GameSettings) => void;
+  onOpenHudCustomizer: () => void;
 }
 
 export const PauseModal: React.FC<PauseModalProps> = ({
@@ -16,6 +17,7 @@ export const PauseModal: React.FC<PauseModalProps> = ({
   onRestart,
   onMenu,
   onUpdateSettings,
+  onOpenHudCustomizer,
 }) => {
   return (
     <div className="fixed inset-0 z-30 bg-[#05080c]/75 flex items-center justify-center p-4">
@@ -122,6 +124,14 @@ export const PauseModal: React.FC<PauseModalProps> = ({
               </button>
             </div>
           </div>
+
+          <button
+            onClick={onOpenHudCustomizer}
+            className="w-full py-2.5 bg-amber-500/18 hover:bg-amber-500/30 border border-amber-400/70 text-amber-300 font-display font-bold text-xs uppercase tracking-[0.14em] flex items-center justify-center gap-2 cursor-pointer transition-colors"
+          >
+            <Sliders className="w-4 h-4" />
+            Customize HUD Layout
+          </button>
         </div>
 
         <div className="grid grid-cols-1 gap-2">

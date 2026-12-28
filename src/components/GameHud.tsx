@@ -2,14 +2,17 @@ import React, { useEffect, useMemo, useRef } from 'react';
 import {
   Crosshair,
   Eye,
+  HeartPulse,
+  MapPin,
   Pause,
+  Play,
   RefreshCw,
   Repeat,
   Volume2,
   VolumeX,
 } from 'lucide-react';
-import { isBattleRoyaleMode } from '../game/catalog';
-import { GameMode, GameSettings, HudSnapshot } from '../game/types';
+import { cloneHudLayout, isBattleRoyaleMode } from '../game/catalog';
+import { GameMode, GameSettings, HudElementId, HudSnapshot } from '../game/types';
 import { VirtualJoystick } from './VirtualJoystick';
 
 interface GameHudProps {
@@ -36,6 +39,9 @@ interface GameHudProps {
   onDeployChute: () => void;
   onTogglePlaneCam: () => void;
   onSkipAirdrop: () => void;
+  onHeal: () => void;
+  onToggleAutoRun: () => void;
+  onPing: () => void;
 }
 
 const HeadshotLogo: React.FC<{ className?: string }> = ({ className = 'w-5 h-5' }) => (
@@ -139,6 +145,9 @@ export const GameHud: React.FC<GameHudProps> = ({
   onDeployChute,
   onTogglePlaneCam,
   onSkipAirdrop,
+  onHeal,
+  onToggleAutoRun,
+  onPing,
 }) => {
   const lookPointerRef = useRef<{ id: number; x: number; y: number } | null>(null);
   const onFireRef = useRef(onFire);
@@ -175,13 +184,15 @@ export const GameHud: React.FC<GameHudProps> = ({
 
   const handleLookDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.pointerType === 'mouse') {
-      if (e.button === 0) {
-        onFire(true);
-        if (!document.pointerLockElement) {
-          onRequestPointerLock();
+      if (hud.airdropPhase === 'none') {
+        if (e.button === 0) {
+          onFire(true);
+          if (!document.pointerLockElement) {
+            onRequestPointerLock();
+          }
+        } else if (e.button === 2) {
+          onAim(true);
         }
-      } else if (e.button === 2) {
-        onAim(true);
       }
       lookPointerRef.current = { id: e.pointerId, x: e.clientX, y: e.clientY };
       return;
@@ -211,17 +222,43 @@ export const GameHud: React.FC<GameHudProps> = ({
   };
 
   // Minimap coordinate transform (centered on player, rotated by playerYaw)
+  const hudLayout = useMemo(
+    () => cloneHudLayout(settings.hudLayout),
+    [settings.hudLayout]
+  );
+  const elStyle = (id: HudElementId): React.CSSProperties => {
+    const c = hudLayout[id];
+    return {
+      position: 'fixed',
+      left: `${c.x}%`,
+      top: `${c.y}%`,
+      transform: `translate(-50%, -50%) scale(${c.scale})`,
+      opacity: c.opacity,
+    };
+  };
+
+  const isBrMode = isBattleRoyaleMode(mode);
   const playerBlip = hud.minimapBlips.find((b) => b.kind === 'player');
   const px = playerBlip?.x || 0;
   const pz = playerBlip?.z || 0;
-  const mapRadius = 38;
+  const mapRadius = isBrMode ? 96 : 42;
   const cosY = Math.cos(hud.playerYaw);
   const sinY = Math.sin(hud.playerYaw);
+
+  const worldToMap = (wx: number, wz: number) => {
+    const dx = wx - px;
+    const dz = wz - pz;
+    const rx = dx * cosY - dz * sinY;
+    const rz = dx * sinY + dz * cosY;
+    return {
+      x: (rx / mapRadius) * 44,
+      y: (rz / mapRadius) * 44,
+    };
+  };
 
   const hpPct = Math.max(0, Math.min(100, (hud.hp / Math.max(1, hud.maxHp)) * 100));
   const armorPct = Math.max(0, Math.min(100, (hud.armor / Math.max(1, hud.maxArmor)) * 100));
   const isScopedSniper = hud.aiming && hud.weaponId === 'sr25' && hud.cameraView === 'fps';
-  const isBrMode = isBattleRoyaleMode(mode);
 
   // Special streamlined HUD for Pre-Match Waiting Island
   if (hud.airdropPhase === 'waiting') {
@@ -610,6 +647,32 @@ export const GameHud: React.FC<GameHudProps> = ({
         />
       )}
 
+      {/* Electric blue storm edge vignette when outside safe zone */}
+      {hud.outsideZone && (
+        <div
+          className="fixed inset-0 pointer-events-none"
+          style={{
+            background: 'radial-gradient(circle, transparent 58%, rgba(56, 189, 248, 0.34) 100%)',
+          }}
+        />
+      )}
+
+      {/* 3D Tactical World Ping Marker */}
+      {hud.pingMarker && hud.pingMarker.visible && (
+        <div
+          className="fixed pointer-events-none -translate-x-1/2 -translate-y-full flex flex-col items-center gap-0.5"
+          style={{
+            left: `${Math.max(3, Math.min(97, hud.pingMarker.screenX))}%`,
+            top: `${Math.max(8, Math.min(92, hud.pingMarker.screenY))}%`,
+          }}
+        >
+          <span className="px-1.5 py-0.5 bg-[#090d14]/90 border border-amber-400/75 text-amber-300 font-mono-hud text-[10px] font-bold whitespace-nowrap">
+            {hud.pingMarker.dist}m
+          </span>
+          <div className="w-2.5 h-2.5 rotate-45 bg-amber-400 border border-[#090d14]" />
+        </div>
+      )}
+
       {/* Floating projected enemy health bars */}
       {hud.enemyBars.map((eb) => {
         const pct = Math.max(0, Math.min(100, (eb.hp / Math.max(1, eb.maxHp)) * 100));
@@ -837,6 +900,21 @@ export const GameHud: React.FC<GameHudProps> = ({
         </div>
       )}
 
+      {/* Carryable Medkit bandage progress bar */}
+      {hud.healing && (
+        <div className="fixed left-1/2 top-[63%] -translate-x-1/2 flex flex-col items-center gap-1 pointer-events-none">
+          <div className="w-28 h-1.5 bg-black/75 border border-emerald-400/50">
+            <div
+              className="h-full bg-emerald-400"
+              style={{ width: `${Math.round(hud.healProgress * 100)}%` }}
+            />
+          </div>
+          <span className="font-display text-[11px] uppercase tracking-[0.18em] text-emerald-300">
+            Applying Medkit
+          </span>
+        </div>
+      )}
+
       {/* Chargeable Grenade Throw Power Bar */}
       {hud.grenadeCharging && (
         <div className="fixed left-1/2 bottom-[22%] -translate-x-1/2 flex flex-col items-center gap-1 pointer-events-none">
@@ -860,10 +938,13 @@ export const GameHud: React.FC<GameHudProps> = ({
         </div>
       )}
 
-      {/* TOP BAR: Radar (left) · Timer & Score (center) · Controls (right) */}
-      <div className="absolute inset-x-0 top-0 p-3 sm:p-4 flex items-start justify-between gap-2">
-        {/* Top-Left: Tactical Minimap */}
-        <div className="flex flex-col gap-1.5">
+      {/* TOP BAR: Radar (customizable) · Timer & Score (center) · Controls (right) */}
+      <div className="absolute inset-x-0 top-0 p-3 sm:p-4 flex items-start justify-center sm:justify-between gap-2">
+        {/* Customizable Tactical Minimap */}
+        <div
+          className="flex flex-col items-center gap-1.5 pointer-events-none z-10"
+          style={elStyle('minimap')}
+        >
           <div className="relative w-20 h-20 sm:w-24 sm:h-24 bg-[#0a0f15]/84 border border-white/20 rounded-full overflow-hidden">
             <svg viewBox="-50 -50 100 100" className="w-full h-full">
               <circle cx="0" cy="0" r="32" fill="none" stroke="rgba(255,255,255,0.08)" strokeWidth="1" />
@@ -902,21 +983,88 @@ export const GameHud: React.FC<GameHudProps> = ({
                 );
               })}
 
+              {/* Battle Royale Current Storm Ring (Blue) & Next Safe Ring (White dashed) */}
+              {hud.zoneActive && (() => {
+                const cur = worldToMap(hud.zoneCenterX, hud.zoneCenterZ);
+                const nxt = worldToMap(hud.zoneNextCenterX, hud.zoneNextCenterZ);
+                return (
+                  <>
+                    <circle
+                      cx={cur.x}
+                      cy={cur.y}
+                      r={(hud.zoneRadius / mapRadius) * 44}
+                      fill="none"
+                      stroke="#38BDF8"
+                      strokeWidth="1.6"
+                      opacity="0.9"
+                    />
+                    <circle
+                      cx={nxt.x}
+                      cy={nxt.y}
+                      r={(hud.zoneNextRadius / mapRadius) * 44}
+                      fill="none"
+                      stroke="#F8FAFC"
+                      strokeWidth="1"
+                      strokeDasharray="2.5 2.5"
+                      opacity="0.7"
+                    />
+                  </>
+                );
+              })()}
+
+              {/* Tactical World Ping Marker on Radar */}
+              {hud.pingMarker && (() => {
+                const pm = worldToMap(hud.pingMarker.x, hud.pingMarker.z);
+                const pxC = Math.max(-44, Math.min(44, pm.x));
+                const pyC = Math.max(-44, Math.min(44, pm.y));
+                return (
+                  <rect
+                    x={pxC - 2.6}
+                    y={pyC - 2.6}
+                    width="5.2"
+                    height="5.2"
+                    fill="#FBBF24"
+                    stroke="#090D14"
+                    strokeWidth="0.9"
+                    transform={`rotate(45 ${pxC} ${pyC})`}
+                  />
+                );
+              })()}
+
               {/* Player arrow */}
               <polygon points="0,-6 4.5,5 0,2.5 -4.5,5" fill="#F8FAFC" />
             </svg>
           </div>
-          <div className="flex items-center gap-1.5">
-            <div className="text-[11px] font-mono-hud text-slate-200 bg-[#0a0f15]/78 border border-white/12 px-2 py-0.5 whitespace-nowrap">
+          <div className="flex flex-wrap items-center gap-1.5 max-w-[172px]">
+            <div className="text-[10px] font-mono-hud text-slate-200 bg-[#0a0f15]/82 border border-white/12 px-1.5 py-0.5 whitespace-nowrap">
               {mode === 'practice'
                 ? `Targets ${hud.targetsRemaining}`
                 : `Hostiles ${hud.enemiesAlive}`}
             </div>
-            <div className="text-[11px] font-mono-hud text-amber-300 bg-[#0a0f15]/78 border border-amber-500/25 px-2 py-0.5 whitespace-nowrap">
+            <div className="text-[10px] font-mono-hud text-amber-300 bg-[#0a0f15]/82 border border-amber-500/25 px-1.5 py-0.5 whitespace-nowrap">
               DMG {hud.damageDealt}
             </div>
+            {hud.zoneActive && (
+              <div
+                className={`text-[10px] font-mono-hud font-bold px-1.5 py-0.5 border whitespace-nowrap ${
+                  hud.outsideZone
+                    ? 'bg-sky-950/90 border-sky-400 text-sky-300'
+                    : hud.zoneShrinking
+                      ? 'bg-rose-950/85 border-rose-400/70 text-rose-300'
+                      : 'bg-[#0a0f15]/84 border-sky-500/40 text-sky-300'
+                }`}
+              >
+                {hud.outsideZone
+                  ? 'OUT OF ZONE'
+                  : hud.zoneShrinking
+                    ? `CLOSING ${formatClock(hud.zoneTimer)}`
+                    : `Z${hud.zonePhase} ${formatClock(hud.zoneTimer)}`}
+              </div>
+            )}
           </div>
         </div>
+        {/* Spacer keeps center scoreboard balanced */}
+        <div className="hidden sm:block w-24 shrink-0" />
 
         {/* Top-Center: Live Tactical Compass Strip + Score & Timer + Kill Medal */}
         <div className="flex flex-col items-center gap-1.5">
@@ -1113,10 +1261,66 @@ export const GameHud: React.FC<GameHudProps> = ({
         </div>
       </div>
 
-      {/* BOTTOM-LEFT: Health / Armor / Status + Mobile Virtual Joystick */}
-      <div className="absolute left-3 sm:left-5 bottom-3 sm:bottom-5 flex flex-col items-start gap-3">
-        {showTouch && <VirtualJoystick onChange={onJoystick} />}
+      {/* Customizable Quick Actions Bar (Run / Heal / Ping) */}
+      <div
+        className="flex items-center gap-2 pointer-events-auto z-20"
+        style={elStyle('actions')}
+      >
+        <button
+          onPointerDown={(e) => {
+            e.stopPropagation();
+            onToggleAutoRun();
+          }}
+          className={`px-2.5 py-1.5 border text-[10px] font-display font-bold uppercase tracking-wider flex items-center gap-1 ss-cut-sm cursor-pointer transition-colors whitespace-nowrap ${
+            hud.autoRun
+              ? 'bg-amber-500/90 border-amber-300 text-[#0c0e12]'
+              : 'bg-[#0a0f15]/86 border-white/20 text-slate-200 hover:border-amber-400/60'
+          }`}
+          aria-label="Toggle auto run"
+        >
+          <Play className="w-3 h-3" />
+          Run
+        </button>
+        <button
+          onPointerDown={(e) => {
+            e.stopPropagation();
+            onHeal();
+          }}
+          className={`px-2.5 py-1.5 border text-[10px] font-display font-bold uppercase tracking-wider flex items-center gap-1.5 ss-cut-sm cursor-pointer transition-colors whitespace-nowrap ${
+            hud.healing
+              ? 'bg-emerald-500/90 border-emerald-200 text-[#07140d]'
+              : hud.medkits > 0
+                ? 'bg-[#0a0f15]/86 border-emerald-400/55 text-emerald-300 hover:border-emerald-300'
+                : 'bg-[#0a0f15]/72 border-white/12 text-slate-500'
+          }`}
+          aria-label="Use medkit"
+        >
+          <HeartPulse className="w-3.5 h-3.5" />
+          <span>Heal</span>
+          <span className="font-mono-hud text-white">{hud.medkits}</span>
+        </button>
+        <button
+          onPointerDown={(e) => {
+            e.stopPropagation();
+            onPing();
+          }}
+          className="px-2 py-1.5 border border-amber-500/45 bg-[#0a0f15]/86 hover:border-amber-400 text-amber-300 text-[10px] font-display font-bold uppercase tracking-wider flex items-center gap-1 ss-cut-sm cursor-pointer whitespace-nowrap"
+          aria-label="Place tactical ping"
+        >
+          <MapPin className="w-3.5 h-3.5" />
+          Ping
+        </button>
+      </div>
 
+      {/* Customizable Mobile Virtual Joystick */}
+      {showTouch && (
+        <div className="z-20 pointer-events-auto" style={elStyle('joystick')}>
+          <VirtualJoystick onChange={onJoystick} />
+        </div>
+      )}
+
+      {/* BOTTOM-LEFT: Health / Armor / Stamina Bar */}
+      <div className="absolute left-3 sm:left-5 bottom-3 sm:bottom-5 flex flex-col items-start gap-2.5">
         <div className="w-48 sm:w-56 bg-[#0a0f15]/86 border border-white/15 p-2.5 ss-cut-sm">
           <div className="flex items-center justify-between text-xs mb-1">
             <span
@@ -1159,25 +1363,25 @@ export const GameHud: React.FC<GameHudProps> = ({
         </div>
       </div>
 
-      {/* BOTTOM-RIGHT: Realistic AAA Mobile Shooter Control Arc + Weapon & Ammo Readout */}
-      <div className="absolute right-3 sm:right-5 bottom-3 sm:bottom-5 flex flex-col items-end gap-2">
-        {showTouch && (
-          <div className="relative w-[228px] h-[206px] sm:w-[250px] sm:h-[224px] pointer-events-none select-none">
-            {/* Switch Weapon Plate (top-left of arc) */}
-            <button
-              onPointerDown={(e) => {
-                e.stopPropagation();
-                onSwitch();
-              }}
-              className="pointer-events-auto absolute left-0 top-12 w-12 h-12 sm:w-13 sm:h-13 rounded-full flex flex-col items-center justify-center touch-none active:scale-90 transition-transform cursor-pointer"
-              style={{
-                background:
-                  'radial-gradient(circle at 32% 28%, rgba(56,66,80,0.82) 0%, rgba(15,20,28,0.88) 78%)',
-                boxShadow:
-                  'inset 0 1px 1px rgba(255,255,255,0.32), 0 0 0 1.5px rgba(255,255,255,0.3), 0 4px 10px rgba(0,0,0,0.55)',
-              }}
-              aria-label="Switch weapon"
-            >
+      {/* Customizable Touch Combat Buttons */}
+      {showTouch && (
+        <>
+          {/* Switch Weapon */}
+          <button
+            onPointerDown={(e) => {
+              e.stopPropagation();
+              onSwitch();
+            }}
+            className="pointer-events-auto z-20 w-12 h-12 sm:w-13 sm:h-13 rounded-full flex flex-col items-center justify-center touch-none active:scale-90 transition-transform cursor-pointer"
+            style={{
+              ...elStyle('switch'),
+              background:
+                'radial-gradient(circle at 32% 28%, rgba(56,66,80,0.82) 0%, rgba(15,20,28,0.88) 78%)',
+              boxShadow:
+                'inset 0 1px 1px rgba(255,255,255,0.32), 0 0 0 1.5px rgba(255,255,255,0.3), 0 4px 10px rgba(0,0,0,0.55)',
+            }}
+            aria-label="Switch weapon"
+          >
               <Repeat className="w-4 h-4 text-slate-100" />
               <span className="text-[8px] font-display font-bold uppercase tracking-wider text-amber-300 leading-none mt-0.5">
                 {hud.activeSlot === 'primary' ? '1/2' : '2/2'}
@@ -1198,8 +1402,9 @@ export const GameHud: React.FC<GameHudProps> = ({
               onPointerLeave={() => {
                 if (hud.grenadeCharging) onGrenadeRelease();
               }}
-              className="pointer-events-auto absolute left-[114px] top-[58px] sm:left-[124px] sm:top-[62px] w-11 h-11 sm:w-12 sm:h-12 rounded-full flex flex-col items-center justify-center touch-none active:scale-90 transition-transform cursor-pointer"
+              className="pointer-events-auto z-20 w-11 h-11 sm:w-12 sm:h-12 rounded-full flex flex-col items-center justify-center touch-none active:scale-90 transition-transform cursor-pointer"
               style={{
+                ...elStyle('grenade'),
                 background: hud.grenadeCharging
                   ? 'radial-gradient(circle at 32% 28%, rgba(245,158,11,0.92) 0%, rgba(120,54,8,0.96) 78%)'
                   : hud.grenades > 0
@@ -1229,8 +1434,9 @@ export const GameHud: React.FC<GameHudProps> = ({
                 e.stopPropagation();
                 onReload();
               }}
-              className="pointer-events-auto absolute left-14 top-1 w-13 h-13 sm:w-14 sm:h-14 rounded-full flex flex-col items-center justify-center touch-none active:scale-90 transition-transform cursor-pointer"
+              className="pointer-events-auto z-20 w-13 h-13 sm:w-14 sm:h-14 rounded-full flex flex-col items-center justify-center touch-none active:scale-90 transition-transform cursor-pointer"
               style={{
+                ...elStyle('reload'),
                 background: hud.reloading
                   ? 'radial-gradient(circle at 32% 28%, rgba(120,76,12,0.9) 0%, rgba(30,20,8,0.92) 78%)'
                   : 'radial-gradient(circle at 32% 28%, rgba(56,66,80,0.84) 0%, rgba(15,20,28,0.88) 78%)',
@@ -1278,8 +1484,9 @@ export const GameHud: React.FC<GameHudProps> = ({
                 e.stopPropagation();
                 onCrouch();
               }}
-              className="pointer-events-auto absolute left-3 bottom-12 w-13 h-13 sm:w-14 sm:h-14 rounded-full flex items-center justify-center touch-none active:scale-90 transition-transform cursor-pointer"
+              className="pointer-events-auto z-20 w-13 h-13 sm:w-14 sm:h-14 rounded-full flex items-center justify-center touch-none active:scale-90 transition-transform cursor-pointer"
               style={{
+                ...elStyle('crouch'),
                 background: hud.crouching
                   ? 'radial-gradient(circle at 32% 28%, #f7c56a 0%, #c47e14 62%, #4a2f08 100%)'
                   : 'radial-gradient(circle at 32% 28%, rgba(56,66,80,0.84) 0%, rgba(15,20,28,0.88) 78%)',
@@ -1313,8 +1520,9 @@ export const GameHud: React.FC<GameHudProps> = ({
                 e.stopPropagation();
                 onJump();
               }}
-              className="pointer-events-auto absolute right-0 top-0 w-15 h-15 sm:w-16 sm:h-16 rounded-full flex items-center justify-center touch-none active:scale-90 transition-transform cursor-pointer"
+              className="pointer-events-auto z-20 w-15 h-15 sm:w-16 sm:h-16 rounded-full flex items-center justify-center touch-none active:scale-90 transition-transform cursor-pointer"
               style={{
+                ...elStyle('jump'),
                 background:
                   'radial-gradient(circle at 32% 28%, rgba(62,72,88,0.86) 0%, rgba(15,20,28,0.9) 78%)',
                 boxShadow:
@@ -1354,8 +1562,9 @@ export const GameHud: React.FC<GameHudProps> = ({
                 onAim(false);
               }}
               onPointerCancel={() => onAim(false)}
-              className="pointer-events-auto absolute left-14 bottom-0 w-16 h-16 sm:w-17 sm:h-17 rounded-full flex items-center justify-center touch-none active:scale-92 transition-transform cursor-pointer"
+              className="pointer-events-auto z-20 w-16 h-16 sm:w-17 sm:h-17 rounded-full flex items-center justify-center touch-none active:scale-92 transition-transform cursor-pointer"
               style={{
+                ...elStyle('aim'),
                 background: hud.aiming
                   ? 'radial-gradient(circle at 32% 28%, #f7c56a 0%, #c47e14 62%, #4a2f08 100%)'
                   : 'radial-gradient(circle at 32% 28%, rgba(62,72,88,0.86) 0%, rgba(15,20,28,0.9) 78%)',
@@ -1430,8 +1639,9 @@ export const GameHud: React.FC<GameHudProps> = ({
                 onFire(false);
               }}
               onPointerCancel={() => onFire(false)}
-              className="pointer-events-auto absolute right-0 bottom-0 w-24 h-24 sm:w-26 sm:h-26 rounded-full flex items-center justify-center touch-none active:scale-92 transition-transform cursor-pointer"
+              className="pointer-events-auto z-20 w-24 h-24 sm:w-26 sm:h-26 rounded-full flex items-center justify-center touch-none active:scale-92 transition-transform cursor-pointer"
               style={{
+                ...elStyle('fire'),
                 background:
                   'radial-gradient(circle at 35% 28%, #fbbf24 0%, #d97706 54%, #613103 100%)',
                 boxShadow:
@@ -1470,10 +1680,12 @@ export const GameHud: React.FC<GameHudProps> = ({
                   </g>
                 </svg>
               </div>
-            </button>
-          </div>
-        )}
+          </button>
+        </>
+      )}
 
+      {/* BOTTOM-RIGHT: Weapon & Ammo Counter */}
+      <div className="absolute right-3 sm:right-5 bottom-3 sm:bottom-5 flex flex-col items-end gap-2">
         {/* Weapon & Ammo Counter */}
         <div
           className="min-w-[186px] px-3.5 py-2.5 ss-cut-sm flex items-center justify-between gap-4 border border-white/18"

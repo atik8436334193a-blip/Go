@@ -4,6 +4,8 @@ import {
   EventSpec,
   GameMode,
   GameSettings,
+  HudElementId,
+  HudLayout,
   LoadoutConfig,
   MapId,
   MapSpec,
@@ -14,6 +16,7 @@ import {
   StoreItemSpec,
   WeaponId,
   WeaponSpec,
+  WeaponStoreItem,
 } from './types';
 
 export const WEAPONS: Record<WeaponId, WeaponSpec> = {
@@ -414,6 +417,99 @@ export const DEFAULT_LOADOUT: LoadoutConfig = {
   grenades: 2,
 };
 
+export const HUD_ELEMENT_LABELS: Record<HudElementId, string> = {
+  joystick: 'Joystick',
+  fire: 'Fire',
+  aim: 'ADS Aim',
+  jump: 'Jump',
+  crouch: 'Crouch',
+  reload: 'Reload',
+  switch: 'Switch',
+  grenade: 'Grenade',
+  actions: 'Run / Heal / Ping',
+  minimap: 'Minimap',
+};
+
+export const HUD_ELEMENT_IDS: HudElementId[] = [
+  'joystick',
+  'fire',
+  'aim',
+  'jump',
+  'crouch',
+  'reload',
+  'switch',
+  'grenade',
+  'actions',
+  'minimap',
+];
+
+export const DEFAULT_HUD_LAYOUT: HudLayout = {
+  joystick: { x: 14, y: 74, scale: 1.0, opacity: 0.95 },
+  actions: { x: 16, y: 56, scale: 1.0, opacity: 0.95 },
+  minimap: { x: 9, y: 15, scale: 1.0, opacity: 0.95 },
+  fire: { x: 88, y: 76, scale: 1.05, opacity: 0.96 },
+  aim: { x: 75, y: 80, scale: 1.0, opacity: 0.94 },
+  jump: { x: 90, y: 54, scale: 1.0, opacity: 0.94 },
+  crouch: { x: 67, y: 69, scale: 1.0, opacity: 0.94 },
+  reload: { x: 79, y: 56, scale: 0.98, opacity: 0.94 },
+  switch: { x: 68, y: 55, scale: 0.95, opacity: 0.92 },
+  grenade: { x: 82, y: 67, scale: 0.95, opacity: 0.94 },
+};
+
+export const HUD_LAYOUT_PRESETS: { id: string; label: string; layout: HudLayout }[] = [
+  {
+    id: 'default',
+    label: '2-Finger',
+    layout: DEFAULT_HUD_LAYOUT,
+  },
+  {
+    id: 'claw3',
+    label: '3-Finger',
+    layout: {
+      joystick: { x: 13, y: 75, scale: 1.0, opacity: 0.95 },
+      actions: { x: 18, y: 54, scale: 0.95, opacity: 0.95 },
+      minimap: { x: 9, y: 14, scale: 0.95, opacity: 0.95 },
+      fire: { x: 14, y: 31, scale: 1.05, opacity: 0.92 },
+      aim: { x: 88, y: 58, scale: 1.05, opacity: 0.95 },
+      jump: { x: 90, y: 76, scale: 1.0, opacity: 0.95 },
+      crouch: { x: 78, y: 80, scale: 1.0, opacity: 0.95 },
+      reload: { x: 78, y: 64, scale: 0.95, opacity: 0.94 },
+      switch: { x: 68, y: 72, scale: 0.95, opacity: 0.92 },
+      grenade: { x: 68, y: 57, scale: 0.92, opacity: 0.92 },
+    },
+  },
+  {
+    id: 'claw4',
+    label: '4-Finger',
+    layout: {
+      joystick: { x: 13, y: 76, scale: 0.98, opacity: 0.92 },
+      actions: { x: 24, y: 88, scale: 0.9, opacity: 0.95 },
+      minimap: { x: 50, y: 12, scale: 0.85, opacity: 0.9 },
+      fire: { x: 11, y: 24, scale: 1.12, opacity: 0.9 },
+      aim: { x: 89, y: 24, scale: 1.08, opacity: 0.9 },
+      jump: { x: 90, y: 66, scale: 1.0, opacity: 0.94 },
+      crouch: { x: 80, y: 79, scale: 1.0, opacity: 0.94 },
+      reload: { x: 79, y: 58, scale: 0.95, opacity: 0.92 },
+      switch: { x: 69, y: 74, scale: 0.92, opacity: 0.9 },
+      grenade: { x: 69, y: 60, scale: 0.92, opacity: 0.9 },
+    },
+  },
+];
+
+export function cloneHudLayout(layout?: HudLayout): HudLayout {
+  const out = {} as HudLayout;
+  for (const id of HUD_ELEMENT_IDS) {
+    const src = layout?.[id] || DEFAULT_HUD_LAYOUT[id];
+    out[id] = {
+      x: Number.isFinite(src.x) ? src.x : DEFAULT_HUD_LAYOUT[id].x,
+      y: Number.isFinite(src.y) ? src.y : DEFAULT_HUD_LAYOUT[id].y,
+      scale: Number.isFinite(src.scale) ? src.scale : DEFAULT_HUD_LAYOUT[id].scale,
+      opacity: Number.isFinite(src.opacity) ? src.opacity : DEFAULT_HUD_LAYOUT[id].opacity,
+    };
+  }
+  return out;
+}
+
 export const DEFAULT_SETTINGS: GameSettings = {
   sensitivity: 1.0,
   adsSensitivity: 0.65,
@@ -425,6 +521,7 @@ export const DEFAULT_SETTINGS: GameSettings = {
   cameraView: 'tps',
   showTouchControls: 'always',
   botDifficulty: 'advanced',
+  hudLayout: cloneHudLayout(DEFAULT_HUD_LAYOUT),
 };
 
 export const AI_DIFFICULTY_IDS = ['beginner', 'normal', 'advanced', 'expert', 'elite'] as const;
@@ -528,10 +625,15 @@ const STORAGE_KEY_LOADOUT = 'shadow_strike_loadout_v1';
 export function loadSavedSettings(): GameSettings {
   try {
     const raw = localStorage.getItem(STORAGE_KEY_SETTINGS);
-    if (!raw) return { ...DEFAULT_SETTINGS };
-    return { ...DEFAULT_SETTINGS, ...JSON.parse(raw) };
+    if (!raw) return { ...DEFAULT_SETTINGS, hudLayout: cloneHudLayout(DEFAULT_HUD_LAYOUT) };
+    const parsed = JSON.parse(raw) as Partial<GameSettings>;
+    return {
+      ...DEFAULT_SETTINGS,
+      ...parsed,
+      hudLayout: cloneHudLayout(parsed.hudLayout),
+    };
   } catch {
-    return { ...DEFAULT_SETTINGS };
+    return { ...DEFAULT_SETTINGS, hudLayout: cloneHudLayout(DEFAULT_HUD_LAYOUT) };
   }
 }
 
@@ -725,6 +827,223 @@ export function getRankTier(rp: number): { label: string; color: string } {
   return { label: 'BRONZE', color: '#C28A5A' };
 }
 
+export const WEAPON_CATEGORIES: WeaponSpec['category'][] = [
+  'Assault Rifle',
+  'SMG',
+  'Shotgun',
+  'Marksman Rifle',
+  'Sidearm',
+];
+
+export const WEAPON_STORE_ITEMS: WeaponStoreItem[] = [
+  // Assault Rifles
+  {
+    id: 'w_mk18',
+    baseWeaponId: 'mk18',
+    name: 'MK-18 Carbine',
+    category: 'Assault Rifle',
+    unlockType: 'free',
+    requiredLevel: 1,
+    priceCredits: 0,
+    accentHex: '#94A3B8',
+    description: 'Standard-issue modular rifle balanced for every firefight.',
+    slot: 'primary',
+    stats: { damage: 64, rate: 74, range: 72, mobility: 68, control: 76 },
+  },
+  {
+    id: 'w_akm',
+    baseWeaponId: 'mk18',
+    name: 'AK-47 Ironback',
+    category: 'Assault Rifle',
+    unlockType: 'level',
+    requiredLevel: 2,
+    priceCredits: 0,
+    accentHex: '#B45309',
+    description: 'Hard-hitting steel rifle unlocked automatically at Level 2.',
+    slot: 'primary',
+    stats: { damage: 78, rate: 64, range: 74, mobility: 62, control: 64 },
+  },
+  {
+    id: 'w_scar_gold',
+    baseWeaponId: 'mk18',
+    name: 'SCAR-H Spec-Ops',
+    category: 'Assault Rifle',
+    unlockType: 'credits',
+    requiredLevel: 1,
+    priceCredits: 650,
+    accentHex: '#F59E0B',
+    description: 'Precision gold-trimmed battle rifle available with game credits.',
+    slot: 'primary',
+    stats: { damage: 82, rate: 70, range: 82, mobility: 66, control: 80 },
+  },
+  // SMGs
+  {
+    id: 'w_vx9',
+    baseWeaponId: 'vx9',
+    name: 'VX-9 SMG',
+    category: 'SMG',
+    unlockType: 'free',
+    requiredLevel: 1,
+    priceCredits: 0,
+    accentHex: '#64748B',
+    description: 'Fast-handling starter submachine gun for close-range speed.',
+    slot: 'primary',
+    stats: { damage: 44, rate: 94, range: 42, mobility: 92, control: 70 },
+  },
+  {
+    id: 'w_mp5',
+    baseWeaponId: 'vx9',
+    name: 'MP5 Nighthawk',
+    category: 'SMG',
+    unlockType: 'level',
+    requiredLevel: 2,
+    priceCredits: 0,
+    accentHex: '#38BDF8',
+    description: 'Suppressed tactical SMG unlocked at Level 2.',
+    slot: 'primary',
+    stats: { damage: 50, rate: 92, range: 48, mobility: 94, control: 84 },
+  },
+  {
+    id: 'w_p90',
+    baseWeaponId: 'vx9',
+    name: 'P90 Viper Pro',
+    category: 'SMG',
+    unlockType: 'credits',
+    requiredLevel: 1,
+    priceCredits: 550,
+    accentHex: '#22C55E',
+    description: 'Ultra-rapid high-capacity SMG forged for aggressive flanking.',
+    slot: 'primary',
+    stats: { damage: 54, rate: 98, range: 52, mobility: 96, control: 78 },
+  },
+  // Shotguns
+  {
+    id: 'w_m870',
+    baseWeaponId: 'm870',
+    name: 'M870 Breacher',
+    category: 'Shotgun',
+    unlockType: 'free',
+    requiredLevel: 1,
+    priceCredits: 0,
+    accentHex: '#94A3B8',
+    description: 'Classic 8-pellet pump breacher free for all operators.',
+    slot: 'primary',
+    stats: { damage: 96, rate: 26, range: 24, mobility: 72, control: 42 },
+  },
+  {
+    id: 'w_spas12',
+    baseWeaponId: 'm870',
+    name: 'SPAS-12 Riot',
+    category: 'Shotgun',
+    unlockType: 'level',
+    requiredLevel: 3,
+    priceCredits: 0,
+    accentHex: '#F97316',
+    description: 'Reinforced street sweeper unlocked at Level 3.',
+    slot: 'primary',
+    stats: { damage: 98, rate: 36, range: 28, mobility: 70, control: 52 },
+  },
+  {
+    id: 'w_aa12',
+    baseWeaponId: 'm870',
+    name: 'AA-12 Striker',
+    category: 'Shotgun',
+    unlockType: 'credits',
+    requiredLevel: 1,
+    priceCredits: 700,
+    accentHex: '#EF4444',
+    description: 'Elite combat shotgun finished in crimson tactical steel.',
+    slot: 'primary',
+    stats: { damage: 100, rate: 52, range: 34, mobility: 74, control: 58 },
+  },
+  // Marksman Rifles
+  {
+    id: 'w_sr25',
+    baseWeaponId: 'sr25',
+    name: 'SR-25 Marksman',
+    category: 'Marksman Rifle',
+    unlockType: 'free',
+    requiredLevel: 1,
+    priceCredits: 0,
+    accentHex: '#94A3B8',
+    description: 'Long-range optical rifle free for precision snipers.',
+    slot: 'primary',
+    stats: { damage: 92, rate: 38, range: 96, mobility: 54, control: 68 },
+  },
+  {
+    id: 'w_svd',
+    baseWeaponId: 'sr25',
+    name: 'SVD Dragunov',
+    category: 'Marksman Rifle',
+    unlockType: 'level',
+    requiredLevel: 3,
+    priceCredits: 0,
+    accentHex: '#A855F7',
+    description: 'Semi-auto designated sniper unlocked at Level 3.',
+    slot: 'primary',
+    stats: { damage: 95, rate: 46, range: 98, mobility: 56, control: 76 },
+  },
+  {
+    id: 'w_awm',
+    baseWeaponId: 'sr25',
+    name: 'AWM Arctic Fury',
+    category: 'Marksman Rifle',
+    unlockType: 'credits',
+    requiredLevel: 1,
+    priceCredits: 850,
+    accentHex: '#38BDF8',
+    description: 'Legendary arctic marksman finish for 1 km long-shot mastery.',
+    slot: 'primary',
+    stats: { damage: 100, rate: 42, range: 100, mobility: 58, control: 84 },
+  },
+  // Sidearms
+  {
+    id: 'w_m9',
+    baseWeaponId: 'm9',
+    name: 'M9 Sidearm',
+    category: 'Sidearm',
+    unlockType: 'free',
+    requiredLevel: 1,
+    priceCredits: 0,
+    accentHex: '#94A3B8',
+    description: 'Dependable tactical backup pistol unlocked from the start.',
+    slot: 'secondary',
+    stats: { damage: 46, rate: 62, range: 38, mobility: 96, control: 82 },
+  },
+  {
+    id: 'w_deagle',
+    baseWeaponId: 'm9',
+    name: 'Deagle .50 Iron',
+    category: 'Sidearm',
+    unlockType: 'level',
+    requiredLevel: 2,
+    priceCredits: 0,
+    accentHex: '#EAB308',
+    description: 'Heavy chrome sidearm unlocked automatically at Level 2.',
+    slot: 'secondary',
+    stats: { damage: 76, rate: 48, range: 52, mobility: 88, control: 62 },
+  },
+  {
+    id: 'w_g18',
+    baseWeaponId: 'm9',
+    name: 'Glock-18 Shadow',
+    category: 'Sidearm',
+    unlockType: 'credits',
+    requiredLevel: 1,
+    priceCredits: 450,
+    accentHex: '#F43F5E',
+    description: 'High-tempo crimson tactical sidearm purchasable with credits.',
+    slot: 'secondary',
+    stats: { damage: 54, rate: 84, range: 44, mobility: 98, control: 78 },
+  },
+];
+
+export function isWeaponUnlocked(w: WeaponStoreItem, profile: PlayerProfile): boolean {
+  if (w.unlockType === 'free') return true;
+  if (w.unlockType === 'level') return profile.level >= w.requiredLevel;
+  return (profile.ownedWeapons || []).includes(w.id);
+}
+
 export const DEFAULT_PROFILE: PlayerProfile = {
   callsign: 'STRIKER-01',
   credits: 800,
@@ -737,6 +1056,7 @@ export const DEFAULT_PROFILE: PlayerProfile = {
   totalHeadshots: 0,
   totalDamage: 0,
   ownedItems: ['skin_default'],
+  ownedWeapons: ['w_mk18', 'w_vx9', 'w_m870', 'w_sr25', 'w_m9'],
   equippedSkinId: 'skin_default',
   claimedMissions: [],
   claimedEvents: [],
@@ -749,7 +1069,25 @@ export function loadSavedProfile(): PlayerProfile {
   try {
     const raw = localStorage.getItem(STORAGE_KEY_PROFILE);
     if (!raw) return { ...DEFAULT_PROFILE };
-    return { ...DEFAULT_PROFILE, ...JSON.parse(raw) };
+    const parsed = JSON.parse(raw) as Partial<PlayerProfile>;
+    const mergedOwnedWeapons = Array.from(
+      new Set([
+        ...(DEFAULT_PROFILE.ownedWeapons || []),
+        ...(Array.isArray(parsed.ownedWeapons) ? parsed.ownedWeapons : []),
+      ])
+    );
+    const xp = typeof parsed.xp === 'number' ? parsed.xp : DEFAULT_PROFILE.xp;
+    const derivedLevel = Math.max(
+      typeof parsed.level === 'number' ? parsed.level : 1,
+      Math.floor(xp / 500) + 1
+    );
+    return {
+      ...DEFAULT_PROFILE,
+      ...parsed,
+      ownedWeapons: mergedOwnedWeapons,
+      xp,
+      level: derivedLevel,
+    };
   } catch {
     return { ...DEFAULT_PROFILE };
   }
